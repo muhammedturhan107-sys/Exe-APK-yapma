@@ -12,7 +12,7 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Download published installer
         shell: bash
@@ -29,31 +29,38 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y p7zip-full file binutils
-          mkdir -p extracted
+          mkdir -p extracted appfiles
+          7z x -y -oextracted launcher.exe > extraction.log
+          INNER="extracted/\$PLUGINSDIR/app-64.7z"
+          if [ ! -f "$INNER" ]; then
+            INNER="$(find extracted -type f -name 'app-64.7z' -print -quit)"
+          fi
+          if [ -z "$INNER" ] || [ ! -f "$INNER" ]; then
+            echo 'Nested app-64.7z not found' >&2
+            exit 1
+          fi
+          7z x -y -oappfiles "$INNER" > inner-extraction.log
           {
-            echo "# TikTokOyun installer inspection"
+            echo '# TikTokOyun launcher inspection (no binaries executed)'
             echo
-            echo "## Installer type and checksum"
+            echo '## Installer checksum and type'
             file launcher.exe
             sha256sum launcher.exe
             echo
-            echo "## Archive contents (selected metadata)"
-            7z l -slt launcher.exe | grep -E '^(Path|Size|Packed Size|Attributes) = ' | head -n 400 || true
+            echo '## Main application files'
+            find appfiles -type f -printf '%P | %s bytes\n' | sort | head -n 600
+            echo
+            echo '## Executable formats'
+            find appfiles -type f -name '*.exe' -print0 | while IFS= read -r -d '' f; do file "$f"; done | head -n 200 || true
+            echo
+            echo '## Runtime and framework clues'
+            find appfiles -type f -printf '%f\n' | grep -Ei 'electron|chrome|cef|webview|runtime|java|node|unity|godot|flutter|qt|nwjs|app\.asar|package\.json|\.dll$|\.exe$' | head -n 250 || true
+            echo
+            echo '## Key metadata files'
+            find appfiles -type f \( -name 'package.json' -o -name '*.runtimeconfig.json' -o -name '*.deps.json' -o -name 'manifest.json' \) -printf '%P\n' | head -n 100
           } | tee inspection-report.md
-          7z x -y -oextracted launcher.exe > extraction.log
-          {
-            echo
-            echo "## Extracted file paths and sizes"
-            find extracted -type f -printf '%P | %s bytes\n' | sort | head -n 500
-            echo
-            echo "## Detected executable formats"
-            find extracted -type f \\( -iname '*.exe' -o -iname '*.dll' -o -iname '*.node' -o -iname '*.jar' -o -iname '*.apk' \\) -print0 | while IFS= read -r -d '' f; do file "$f"; done | head -n 200 || true
-            echo
-            echo "## Technology clues from filenames"
-            find extracted -type f -printf '%f\n' | grep -Ei 'electron|chrome|cef|webview|runtime|java|node|unity|godot|flutter|qt|nwjs|app\.asar|package\.json' | head -n 150 || true
-          } | tee -a inspection-report.md
 
-      - name: Upload inspection report only
+      - name: Upload inspection report
         uses: actions/upload-artifact@v4
         with:
           name: tiktokoyun-extraction-inspection
