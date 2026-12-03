@@ -1,6 +1,7 @@
 services:
   - type: web
-    name: tiktokoyun-web-launcher
-    runtime: static
-    buildCommand: echo "Static web launcher ready"
-    staticPublishPath: ./web-payload
+    name: tiktokoyun-web-launcher-proxy
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
