@@ -1,4 +1,3 @@
-# Trigger a first automated inspection run on the next workflow-file push.
 name: Inspect TikTokOyun Launcher
 
 on:
@@ -13,7 +12,7 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Download published installer
         shell: bash
@@ -22,31 +21,42 @@ jobs:
           URL="https://github.com/muhammedturhan107-sys/Exe-APK-yapma/releases/download/V1.0/TikTokoyun-Launcher-Setup-1793301751658.exe"
           curl --fail --location --retry 3 "$URL" -o launcher.exe
           echo "Downloaded bytes: $(stat -c%s launcher.exe)"
-          echo "SHA256:"
           sha256sum launcher.exe
 
-      - name: Inspect executable safely (do not run it)
+      - name: Extract and inspect without executing
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y file binutils
+          sudo apt-get install -y p7zip-full file binutils
+          mkdir -p extracted
           {
-            echo "## Installer metadata"
-            echo '```'
+            echo "# TikTokOyun installer inspection"
+            echo
+            echo "## Installer type and checksum"
             file launcher.exe
             sha256sum launcher.exe
-            echo '```'
-            echo "## PE / installer strings (filtered)"
-            echo '```'
-            strings -a -n 8 launcher.exe | grep -Ei 'electron|chrome|cef|webview|nsis|inno setup|electron-builder|squirrel|\.net|wpf|windows installer|tiktok|tiktokoyun' | head -n 120 || true
-            echo '```'
+            echo
+            echo "## Archive contents (selected metadata)"
+            7z l -slt launcher.exe | grep -E '^(Path|Size|Packed Size|Attributes) = ' | head -n 400 || true
           } | tee inspection-report.md
+          7z x -y -oextracted launcher.exe > extraction.log
+          {
+            echo
+            echo "## Extracted file paths and sizes"
+            find extracted -type f -printf '%P | %s bytes\n' | sort | head -n 500
+            echo
+            echo "## Detected executable formats"
+            find extracted -type f \\( -iname '*.exe' -o -iname '*.dll' -o -iname '*.node' -o -iname '*.jar' -o -iname '*.apk' \\) -print0 | while IFS= read -r -d '' f; do file "$f"; done | head -n 200 || true
+            echo
+            echo "## Technology clues from filenames"
+            find extracted -type f -printf '%f\n' | grep -Ei 'electron|chrome|cef|webview|runtime|java|node|unity|godot|flutter|qt|nwjs|app\.asar|package\.json' | head -n 150 || true
+          } | tee -a inspection-report.md
 
-      - name: Upload inspection report
+      - name: Upload inspection report only
         uses: actions/upload-artifact@v4
         with:
-          name: launcher-inspection-report
+          name: tiktokoyun-extraction-inspection
           path: inspection-report.md
           if-no-files-found: error
           retention-days: 14
