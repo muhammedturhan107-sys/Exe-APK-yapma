@@ -1,4 +1,4 @@
-name: Inspect TikTokOyun Launcher
+name: Inspect TikTokOyun Electron App
 
 on:
   workflow_dispatch:
@@ -12,58 +12,56 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
-      - name: Download published installer
+      - name: Download and extract installer
         shell: bash
         run: |
           set -euo pipefail
           URL="https://github.com/muhammedturhan107-sys/Exe-APK-yapma/releases/download/V1.0/TikTokoyun-Launcher-Setup-1793301751658.exe"
           curl --fail --location --retry 3 "$URL" -o launcher.exe
-          echo "Downloaded bytes: $(stat -c%s launcher.exe)"
-          sha256sum launcher.exe
+          sudo apt-get update -qq
+          sudo apt-get install -y p7zip-full
+          mkdir extracted appfiles
+          7z x -y -oextracted launcher.exe > /dev/null
+          INNER="$(find extracted -type f -name 'app-64.7z' -print -quit)"
+          test -n "$INNER"
+          7z x -y -oappfiles "$INNER" > /dev/null
+          test -f appfiles/resources/app.asar
 
-      - name: Extract and inspect without executing
+      - name: Inspect Electron application source
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y p7zip-full file binutils
-          mkdir -p extracted appfiles
-          7z x -y -oextracted launcher.exe > extraction.log
-          INNER="extracted/\$PLUGINSDIR/app-64.7z"
-          if [ ! -f "$INNER" ]; then
-            INNER="$(find extracted -type f -name 'app-64.7z' -print -quit)"
-          fi
-          if [ -z "$INNER" ] || [ ! -f "$INNER" ]; then
-            echo 'Nested app-64.7z not found' >&2
-            exit 1
-          fi
-          7z x -y -oappfiles "$INNER" > inner-extraction.log
+          npm install --global @electron/asar
+          mkdir appsrc
+          asar extract appfiles/resources/app.asar appsrc
           {
-            echo '# TikTokOyun launcher inspection (no binaries executed)'
+            echo "# Electron app source inspection"
             echo
-            echo '## Installer checksum and type'
-            file launcher.exe
-            sha256sum launcher.exe
+            echo "## package.json"
+            if [ -f appsrc/package.json ]; then cat appsrc/package.json; else echo "package.json missing"; fi
             echo
-            echo '## Main application files'
-            find appfiles -type f -printf '%P | %s bytes\n' | sort | head -n 600
+            echo "## Files (first 500)"
+            find appsrc -type f -printf '%P | %s bytes\n' | sort | head -n 500
             echo
-            echo '## Executable formats'
-            find appfiles -type f -name '*.exe' -print0 | while IFS= read -r -d '' f; do file "$f"; done | head -n 200 || true
+            echo "## HTML entrypoints"
+            find appsrc -type f -iname '*.html' -printf '%P\n' | head -n 100
             echo
-            echo '## Runtime and framework clues'
-            find appfiles -type f -printf '%f\n' | grep -Ei 'electron|chrome|cef|webview|runtime|java|node|unity|godot|flutter|qt|nwjs|app\.asar|package\.json|\.dll$|\.exe$' | head -n 250 || true
+            echo "## Main / preload / renderer clues"
+            find appsrc -type f \( -iname '*main*.js' -o -iname '*preload*.js' -o -iname '*renderer*.js' -o -iname 'index.js' -o -iname 'vite.config.*' -o -iname 'webpack.config.*' \) -printf '%P\n' | head -n 150
             echo
-            echo '## Key metadata files'
-            find appfiles -type f \( -name 'package.json' -o -name '*.runtimeconfig.json' -o -name '*.deps.json' -o -name 'manifest.json' \) -printf '%P\n' | head -n 100
-          } | tee inspection-report.md
+            echo "## Native Windows dependencies"
+            find appsrc -type f \( -iname '*.node' -o -iname '*.dll' -o -iname '*.exe' \) -printf '%P | %s bytes\n' | head -n 150
+            echo
+            echo "## API / network references (names only)"
+            grep -RhoE 'https?://[^" '\''<>]+' appsrc --include='*.js' --include='*.html' --include='*.json' 2>/dev/null | sort -u | head -n 100 || true
+          } | tee electron-source-report.md
 
-      - name: Upload inspection report
+      - name: Upload source inspection report
         uses: actions/upload-artifact@v4
         with:
-          name: tiktokoyun-extraction-inspection
-          path: inspection-report.md
+          name: tiktokoyun-electron-source-inspection
+          path: electron-source-report.md
           if-no-files-found: error
           retention-days: 14
