@@ -1,4 +1,4 @@
-name: Prepare TikTokOyun Web Port
+name: Prepare and publish TikTokOyun Web Port
 
 on:
   workflow_dispatch:
@@ -7,13 +7,18 @@ on:
       - ".github/workflows/inspect-launcher.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   extract:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
       - name: Download and extract Electron installer
         shell: bash
         run: |
@@ -39,6 +44,17 @@ jobs:
           test -f appsrc/dist/index.html
           mkdir -p web-payload
           cp -a appsrc/dist/. web-payload/
+          cat > web-payload/_redirects <<'EOF'
+          /* /index.html 200
+          EOF
+          cat > render.yaml <<'EOF'
+          services:
+            - type: web
+              name: tiktokoyun-web-launcher
+              runtime: static
+              buildCommand: echo "Static web launcher ready"
+              staticPublishPath: ./web-payload
+          EOF
           {
             echo "# TikTokOyun Web Port Inspection"
             echo
@@ -70,3 +86,17 @@ jobs:
             web-port-report.md
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish extracted website to repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web-payload render.yaml
+          if git diff --cached --quiet; then
+            echo "No website changes to publish"
+          else
+            git commit -m "Publish TikTokOyun web launcher frontend"
+            git push
+          fi
