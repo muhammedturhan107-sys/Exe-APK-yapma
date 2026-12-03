@@ -1,3 +1,4 @@
+# Trigger a first automated inspection run on the next workflow-file push.
 name: Inspect TikTokOyun Launcher
 
 on:
