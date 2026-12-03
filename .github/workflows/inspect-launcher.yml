@@ -1,0 +1,51 @@
+name: Inspect TikTokOyun Launcher
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/inspect-launcher.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download published installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://github.com/muhammedturhan107-sys/Exe-APK-yapma/releases/download/V1.0/TikTokoyun-Launcher-Setup-1793301751658.exe"
+          curl --fail --location --retry 3 "$URL" -o launcher.exe
+          echo "Downloaded bytes: $(stat -c%s launcher.exe)"
+          echo "SHA256:"
+          sha256sum launcher.exe
+
+      - name: Inspect executable safely (do not run it)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y file binutils
+          {
+            echo "## Installer metadata"
+            echo '```'
+            file launcher.exe
+            sha256sum launcher.exe
+            echo '```'
+            echo "## PE / installer strings (filtered)"
+            echo '```'
+            strings -a -n 8 launcher.exe | grep -Ei 'electron|chrome|cef|webview|nsis|inno setup|electron-builder|squirrel|\.net|wpf|windows installer|tiktok|tiktokoyun' | head -n 120 || true
+            echo '```'
+          } | tee inspection-report.md
+
+      - name: Upload inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-inspection-report
+          path: inspection-report.md
+          if-no-files-found: error
+          retention-days: 14
