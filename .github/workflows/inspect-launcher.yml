@@ -1,4 +1,4 @@
-name: Inspect TikTokOyun Electron App
+name: Prepare TikTokOyun Web Port
 
 on:
   workflow_dispatch:
@@ -10,11 +10,11 @@ permissions:
   contents: read
 
 jobs:
-  inspect:
+  extract:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Download and extract installer
+      - name: Download and extract Electron installer
         shell: bash
         run: |
           set -euo pipefail
@@ -29,39 +29,44 @@ jobs:
           7z x -y -oappfiles "$INNER" > /dev/null
           test -f appfiles/resources/app.asar
 
-      - name: Inspect Electron application source
+      - name: Extract app source and prepare web payload
         shell: bash
         run: |
           set -euo pipefail
           npm install --global @electron/asar
           mkdir appsrc
           asar extract appfiles/resources/app.asar appsrc
+          test -f appsrc/dist/index.html
+          mkdir -p web-payload
+          cp -a appsrc/dist/. web-payload/
           {
-            echo "# Electron app source inspection"
+            echo "# TikTokOyun Web Port Inspection"
             echo
             echo "## package.json"
-            if [ -f appsrc/package.json ]; then cat appsrc/package.json; else echo "package.json missing"; fi
+            cat appsrc/package.json
             echo
-            echo "## Files (first 500)"
-            find appsrc -type f -printf '%P | %s bytes\n' | sort | head -n 500
+            echo "## Web payload files"
+            find web-payload -type f -printf '%P | %s bytes\n' | sort | sed -n '1,500p'
             echo
-            echo "## HTML entrypoints"
-            find appsrc -type f -iname '*.html' -printf '%P\n' | head -n 100
+            echo "## Electron window and navigation"
+            grep -nEi 'BrowserWindow|loadURL|loadFile|setWindowOpenHandler|webContents|router|navigate\(' appsrc/electron/main.cjs | sed -n '1,180p' || true
             echo
-            echo "## Main / preload / renderer clues"
-            find appsrc -type f \( -iname '*main*.js' -o -iname '*preload*.js' -o -iname '*renderer*.js' -o -iname 'index.js' -o -iname 'vite.config.*' -o -iname 'webpack.config.*' \) -printf '%P\n' | head -n 150
+            echo "## IPC and preload bridge"
+            grep -nEi 'ipcMain|ipcRenderer|contextBridge|exposeInMainWorld|handle\(|on\(' appsrc/electron/main.cjs appsrc/electron/preload.js | sed -n '1,240p' || true
             echo
-            echo "## Native Windows dependencies"
-            find appsrc -type f \( -iname '*.node' -o -iname '*.dll' -o -iname '*.exe' \) -printf '%P | %s bytes\n' | head -n 150
+            echo "## Frontend API usage"
+            grep -RhoE 'window\.[A-Za-z_$][A-Za-z0-9_$]*|window\.electron[A-Za-z0-9_$]*|/api/[A-Za-z0-9_/?=&.-]+' web-payload --include='*.js' --include='*.html' | sort -u | sed -n '1,180p' || true
             echo
-            echo "## API / network references (names only)"
-            grep -RhoE 'https?://[^" '\''<>]+' appsrc --include='*.js' --include='*.html' --include='*.json' 2>/dev/null | sort -u | head -n 100 || true
-          } | tee electron-source-report.md
+            echo "## App entrypoint"
+            cat web-payload/index.html
+          } | tee web-port-report.md
 
-      - name: Upload source inspection report
+      - name: Upload web frontend and inspection report
         uses: actions/upload-artifact@v4
         with:
-          name: tiktokoyun-electron-source-inspection
-          path: electron-source-report.md
+          name: tiktokoyun-web-port-source
+          path: |
+            web-payload/
+            web-port-report.md
           if-no-files-found: error
           retention-days: 14
