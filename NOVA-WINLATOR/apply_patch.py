@@ -42,10 +42,15 @@ patch(
 )
 
 method = """    private void ensureDefaultContainer() {
-        if (!RootFS.find(requireContext()).isValid() || !manager.getContainers().isEmpty()) return;
-        android.content.SharedPreferences novaPrefs = requireContext().getSharedPreferences("nova_winlator", Context.MODE_PRIVATE);
-        if (novaPrefs.getBoolean("nova_container_initialized", false)) return;
+        Context context = getContext();
+        if (!isAdded() || context == null || manager == null || recyclerView == null) return;
+        if (!RootFS.find(context).isValid() || !manager.getContainers().isEmpty()) return;
 
+        android.content.SharedPreferences novaPrefs = context.getSharedPreferences("nova_winlator", Context.MODE_PRIVATE);
+        if (novaPrefs.getBoolean("nova_container_initialized", false) ||
+            novaPrefs.getBoolean("nova_container_creation_started", false)) return;
+
+        novaPrefs.edit().putBoolean("nova_container_creation_started", true).apply();
         try {
             JSONObject data = new JSONObject();
             String cpuList = Container.getFallbackCPUList();
@@ -54,7 +59,7 @@ method = """    private void ensureDefaultContainer() {
             data.put("envVars", Container.DEFAULT_ENV_VARS);
             data.put("cpuList", cpuList);
             data.put("cpuListWoW64", cpuList);
-            data.put("graphicsDriver", GraphicsDrivers.getDefaultDriver(requireContext()));
+            data.put("graphicsDriver", GraphicsDrivers.getDefaultDriver(context));
             data.put("dxwrapper", Container.DEFAULT_DXWRAPPER);
             data.put("audioDriver", Container.DEFAULT_AUDIO_DRIVER);
             data.put("wincomponents", Container.DEFAULT_WINCOMPONENTS);
@@ -67,16 +72,20 @@ method = """    private void ensureDefaultContainer() {
             manager.createContainerAsync(data, (container) -> {
                 preloaderDialog.close();
                 if (container != null) {
-                    novaPrefs.edit().putBoolean("nova_container_initialized", true).apply();
-                    loadContainersList();
+                    novaPrefs.edit().putBoolean("nova_container_initialized", true)
+                        .putBoolean("nova_container_creation_started", false).apply();
+                    if (isAdded() && recyclerView != null) loadContainersList();
                 }
                 else {
-                    Toast.makeText(requireContext(), "NOVA container oluşturulamadı. Sistem dosyalarının kurulumunu kontrol edin.", Toast.LENGTH_LONG).show();
+                    novaPrefs.edit().putBoolean("nova_container_creation_started", false).apply();
+                    if (isAdded()) Toast.makeText(context, "NOVA container oluşturulamadı. Tekrar deneyebilirsin.", Toast.LENGTH_LONG).show();
                 }
             });
         }
-        catch (JSONException e) {
-            Toast.makeText(requireContext(), "NOVA container ayarları hazırlanamadı.", Toast.LENGTH_LONG).show();
+        catch (JSONException | RuntimeException e) {
+            novaPrefs.edit().putBoolean("nova_container_creation_started", false).apply();
+            preloaderDialog.close();
+            Toast.makeText(context, "NOVA container hazırlanamadı: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -94,27 +103,50 @@ patch(
     "empty-state visibility"
 )
 
-# Refresh the containers screen after first-time RootFS extraction completes.
+# Refresh the container list only after the installation progress dialog has closed.
 patch(
-    "app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java",
-    "import com.winlator.MainActivity;",
-    "import com.winlator.ContainersFragment;\nimport com.winlator.MainActivity;",
-    "containers fragment import"
+    "app/src/main/java/com/winlator/MainActivity.java",
+    "    public void showFragment(Fragment fragment) {",
+    """    public void onRootFSInstallationComplete() {
+        if (!isFinishing() && !isDestroyed() && currentFragment instanceof ContainersFragment) {
+            showFragment(new ContainersFragment());
+        }
+    }
+
+    public void showFragment(Fragment fragment) {""",
+    "post-install callback"
 )
 patch(
     "app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java",
-    """                resetContainerRFSVersions(activity);
-            }
-            else AppUtils.showToast(activity, R.string.unable_to_install_system_files);""",
-    """                resetContainerRFSVersions(activity);
-                activity.runOnUiThread(() -> {
-                    if (activity.getSupportFragmentManager().findFragmentById(R.id.FLFragmentContainer) instanceof ContainersFragment) {
-                        activity.showFragment(new ContainersFragment());
-                    }
-                });
-            }
-            else AppUtils.showToast(activity, R.string.unable_to_install_system_files);""",
-    "refresh after RootFS installation"
+    "            dialog.closeOnUiThread();",
+    """            activity.runOnUiThread(() -> {
+                dialog.close();
+                if (success && !activity.isFinishing() && !activity.isDestroyed()) {
+                    activity.onRootFSInstallationComplete();
+                }
+            });""",
+    "wait for 100 percent installation completion"
+)
+
+# Prevent opening the manual editor while RootFS installation is incomplete.
+patch(
+    "app/src/main/java/com/winlator/ContainersFragment.java",
+    """            if (!RootFS.find(getContext()).isValid()) return false;""",
+    """            Context context = getContext();
+            if (context == null) return true;
+            if (!RootFS.find(context).isValid()) {
+                Toast.makeText(context, "Sistem dosyalarının kurulumu %100 tamamlanınca container otomatik oluşturulacak.", Toast.LENGTH_LONG).show();
+                return true;
+            }""",
+    "guard plus action during installation"
+)
+patch(
+    "app/src/main/java/com/winlator/ContainersFragment.java",
+    """                .replace(R.id.FLFragmentContainer, new ContainerDetailFragment())
+                .commit();""",
+    """                .replace(R.id.FLFragmentContainer, new ContainerDetailFragment())
+                .commitAllowingStateLoss();""",
+    "safe fragment transaction"
 )
 
 # App label.
