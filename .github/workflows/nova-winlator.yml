@@ -1,0 +1,85 @@
+name: NOVA WINLATOR APK
+
+on:
+  push:
+    branches:
+      - nova-winlator
+    paths:
+      - ".github/workflows/nova-winlator.yml"
+      - "NOVA-WINLATOR/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build NOVA WINLATOR (Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout NOVA build configuration
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build components
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;24.0.8215888" "cmake;3.22.1"
+
+      - name: Fetch upstream Winlator source with submodules
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/brunodev85/winlator.git upstream-winlator
+          test -f upstream-winlator/app/gradlew
+          test -f upstream-winlator/app/app/src/main/res/values/strings.xml
+
+      - name: Apply NOVA branding and default performance preset
+        working-directory: upstream-winlator/app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          strings = Path("app/src/main/res/values/strings.xml")
+          data = strings.read_text(encoding="utf-8")
+          old = '<string name="app_name">Winlator</string>'
+          if old not in data:
+              raise SystemExit("Expected app_name string was not found; refusing an unsafe patch.")
+          strings.write_text(data.replace(old, '<string name="app_name">NOVA WINLATOR</string>', 1), encoding="utf-8")
+
+          main = Path("app/src/main/java/com/winlator/MainActivity.java")
+          data = main.read_text(encoding="utf-8")
+          needle = 'preferences = PreferenceManager.getDefaultSharedPreferences(this);'
+          if needle not in data:
+              raise SystemExit("MainActivity preference initialization was not found; refusing an unsafe patch.")
+          replacement = needle + '\n        if (!preferences.contains("box64_preset")) preferences.edit().putString("box64_preset", "performance").apply();'
+          main.write_text(data.replace(needle, replacement, 1), encoding="utf-8")
+          PY
+
+      - name: Build debug APK
+        working-directory: upstream-winlator/app
+        env:
+          GRADLE_OPTS: "-Xmx4g -Dfile.encoding=UTF-8"
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK output
+        run: |
+          APK="upstream-winlator/app/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          file "$APK"
+          sha256sum "$APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-WINLATOR-DEBUG-APK
+          path: upstream-winlator/app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
