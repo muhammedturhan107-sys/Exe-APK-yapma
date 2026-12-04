@@ -60,25 +60,25 @@ jobs:
           needle = 'preferences = PreferenceManager.getDefaultSharedPreferences(this);'
           if needle not in data:
               raise SystemExit("MainActivity preference initialization was not found; refusing an unsafe patch.")
-          replacement = needle + '\\n        if (!preferences.contains("box64_preset")) preferences.edit().putString("box64_preset", "PERFORMANCE").apply();'
+          replacement = needle + '\n        if (!preferences.contains("box64_preset")) preferences.edit().putString("box64_preset", "PERFORMANCE").apply();'
           main.write_text(data.replace(needle, replacement, 1), encoding="utf-8")
 
           containers = Path("app/src/main/java/com/winlator/ContainersFragment.java")
           data = containers.read_text(encoding="utf-8")
           data = data.replace(
-              "import android.widget.TextView;\\n",
-              "import android.widget.TextView;\\nimport android.widget.Toast;\\n"
+              "import android.widget.TextView;\n",
+              "import android.widget.TextView;\nimport android.widget.Toast;\n"
           )
           data = data.replace(
-              "import com.winlator.container.Container;\\n",
-              "import com.winlator.box64.Box64Preset;\\nimport com.winlator.container.Container;\\nimport com.winlator.container.GraphicsDrivers;\\n"
+              "import com.winlator.container.Container;\n",
+              "import com.winlator.box64.Box64Preset;\nimport com.winlator.container.Container;\nimport com.winlator.container.GraphicsDrivers;\n"
           )
           data = data.replace(
-              "import java.util.List;\\n",
-              "import java.util.List;\\nimport org.json.JSONException;\\nimport org.json.JSONObject;\\n"
+              "import java.util.List;\n",
+              "import java.util.List;\nimport org.json.JSONException;\nimport org.json.JSONObject;\n"
           )
-          anchor = "        manager = new ContainerManager(getContext());\\n        loadContainersList();"
-          replacement = anchor + "\\n        ensureDefaultContainer();"
+          anchor = "        manager = new ContainerManager(getContext());\n        loadContainersList();"
+          replacement = anchor + "\n        ensureDefaultContainer();"
           if anchor not in data:
               raise SystemExit("ContainersFragment initialization anchor was not found.")
           data = data.replace(anchor, replacement, 1)
@@ -118,7 +118,7 @@ jobs:
               raise SystemExit("ContainersFragment list method anchor was not found.")
           data = data.replace(method_anchor, method + method_anchor, 1)
           old_list = """        recyclerView.setAdapter(new ContainersAdapter(containers));
-              if (containers.isEmpty()) emptyTextView.setVisibility(View.VISIBLE);"""
+                  if (containers.isEmpty()) emptyTextView.setVisibility(View.VISIBLE);"""
           new_list = """        recyclerView.setAdapter(new ContainersAdapter(containers));
               emptyTextView.setVisibility(containers.isEmpty() ? View.VISIBLE : View.GONE);"""
           if old_list not in data:
