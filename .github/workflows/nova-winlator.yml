@@ -47,20 +47,102 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+
           strings = Path("app/src/main/res/values/strings.xml")
           data = strings.read_text(encoding="utf-8")
-          old = '<string name="app_name">Winlator</string>'
-          if old not in data:
+          old_name = '<string name="app_name">Winlator</string>'
+          if old_name not in data:
               raise SystemExit("Expected app_name string was not found; refusing an unsafe patch.")
-          strings.write_text(data.replace(old, '<string name="app_name">NOVA WINLATOR</string>', 1), encoding="utf-8")
+          strings.write_text(data.replace(old_name, '<string name="app_name">NOVA WINLATOR</string>', 1), encoding="utf-8")
 
           main = Path("app/src/main/java/com/winlator/MainActivity.java")
           data = main.read_text(encoding="utf-8")
           needle = 'preferences = PreferenceManager.getDefaultSharedPreferences(this);'
           if needle not in data:
               raise SystemExit("MainActivity preference initialization was not found; refusing an unsafe patch.")
-          replacement = needle + '\n        if (!preferences.contains("box64_preset")) preferences.edit().putString("box64_preset", "performance").apply();'
+          replacement = needle + '\\n        if (!preferences.contains("box64_preset")) preferences.edit().putString("box64_preset", "PERFORMANCE").apply();'
           main.write_text(data.replace(needle, replacement, 1), encoding="utf-8")
+
+          containers = Path("app/src/main/java/com/winlator/ContainersFragment.java")
+          data = containers.read_text(encoding="utf-8")
+          data = data.replace(
+              "import android.widget.TextView;\\n",
+              "import android.widget.TextView;\\nimport android.widget.Toast;\\n"
+          )
+          data = data.replace(
+              "import com.winlator.container.Container;\\n",
+              "import com.winlator.box64.Box64Preset;\\nimport com.winlator.container.Container;\\nimport com.winlator.container.GraphicsDrivers;\\n"
+          )
+          data = data.replace(
+              "import java.util.List;\\n",
+              "import java.util.List;\\nimport org.json.JSONException;\\nimport org.json.JSONObject;\\n"
+          )
+          anchor = "        manager = new ContainerManager(getContext());\\n        loadContainersList();"
+          replacement = anchor + "\\n        ensureDefaultContainer();"
+          if anchor not in data:
+              raise SystemExit("ContainersFragment initialization anchor was not found.")
+          data = data.replace(anchor, replacement, 1)
+          method_anchor = "    private void loadContainersList() {"
+          method = """    private void ensureDefaultContainer() {
+              if (!RootFS.find(requireContext()).isValid() || !manager.getContainers().isEmpty()) return;
+              try {
+                  JSONObject data = new JSONObject();
+                  String cpuList = Container.getFallbackCPUList();
+                  data.put("name", "NOVA RTX 5090");
+                  data.put("screenSize", Container.DEFAULT_SCREEN_SIZE);
+                  data.put("envVars", Container.DEFAULT_ENV_VARS);
+                  data.put("cpuList", cpuList);
+                  data.put("cpuListWoW64", cpuList);
+                  data.put("graphicsDriver", GraphicsDrivers.getDefaultDriver(requireContext()));
+                  data.put("dxwrapper", Container.DEFAULT_DXWRAPPER);
+                  data.put("audioDriver", Container.DEFAULT_AUDIO_DRIVER);
+                  data.put("wincomponents", Container.DEFAULT_WINCOMPONENTS);
+                  data.put("drives", Container.DEFAULT_DRIVES);
+                  data.put("hudMode", 0);
+                  data.put("startupSelection", Container.STARTUP_SELECTION_ESSENTIAL);
+                  data.put("box64Preset", Box64Preset.PERFORMANCE);
+                  preloaderDialog.show(R.string.creating_container);
+                  manager.createContainerAsync(data, (container) -> {
+                      preloaderDialog.close();
+                      if (container != null) loadContainersList();
+                      else Toast.makeText(requireContext(), "NOVA container oluşturulamadı. Sistem dosyalarının kurulumunu kontrol edin.", Toast.LENGTH_LONG).show();
+                  });
+              }
+              catch (JSONException e) {
+                  Toast.makeText(requireContext(), "NOVA container ayarları hazırlanamadı.", Toast.LENGTH_LONG).show();
+              }
+          }
+
+"""
+          if method_anchor not in data:
+              raise SystemExit("ContainersFragment list method anchor was not found.")
+          data = data.replace(method_anchor, method + method_anchor, 1)
+          old_list = """        recyclerView.setAdapter(new ContainersAdapter(containers));
+              if (containers.isEmpty()) emptyTextView.setVisibility(View.VISIBLE);"""
+          new_list = """        recyclerView.setAdapter(new ContainersAdapter(containers));
+              emptyTextView.setVisibility(containers.isEmpty() ? View.VISIBLE : View.GONE);"""
+          if old_list not in data:
+              raise SystemExit("ContainersFragment empty-state anchor was not found.")
+          data = data.replace(old_list, new_list, 1)
+          containers.write_text(data, encoding="utf-8")
+
+          installer = Path("app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java")
+          data = installer.read_text(encoding="utf-8")
+          anchor = """                resetContainerRFSVersions(activity);
+              }
+              else AppUtils.showToast(activity, R.string.unable_to_install_system_files);"""
+          replacement = """                resetContainerRFSVersions(activity);
+                  activity.runOnUiThread(() -> {
+                      if (activity.getSupportFragmentManager().findFragmentById(R.id.FLFragmentContainer) instanceof ContainersFragment) {
+                          activity.showFragment(new ContainersFragment());
+                      }
+                  });
+              }
+              else AppUtils.showToast(activity, R.string.unable_to_install_system_files);"""
+          if anchor not in data:
+              raise SystemExit("RootFSInstaller success anchor was not found.")
+          data = data.replace(anchor, replacement, 1)
+          installer.write_text(data, encoding="utf-8")
           PY
 
       - name: Build debug APK
